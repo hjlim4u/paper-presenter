@@ -107,11 +107,12 @@ function mark() {
 
 const quietAgent = (on) => conv?.setVolume({ volume: on ? 0 : 1 });
 
-async function play() {
+// exact: continue from where the audio stopped (false trigger); otherwise restart the interrupted sentence (after an answer)
+async function play(exact = false) {
   if (sec >= secs.length) return finish();
   const s = secs[sec];
   if (!narr.src.endsWith(s.src)) { narr.src = s.src; await new Promise((r) => narr.addEventListener("loadedmetadata", r, { once: true })); }
-  narr.currentTime = s.starts[cur];
+  if (!exact) narr.currentTime = s.starts[cur];
   phase = "narrate"; voiceRun = 0;
   quietAgent(true);
   clearInterval(keepAlive);
@@ -134,7 +135,7 @@ function pauseForVoice() {
   phase = "listen"; mark();
   setState("청중 발언?", "말씀을 확인하는 중입니다.");
   clearTimeout(confirmTimer);
-  confirmTimer = setTimeout(() => { if (phase === "listen") { log("sys", "", "발언이 확인되지 않아 이어 갑니다"); play(); } }, CONFIRM_MS);
+  confirmTimer = setTimeout(() => { if (phase === "listen") { log("sys", "", "발언이 확인되지 않아 이어 갑니다"); play(true); } }, CONFIRM_MS);
 }
 
 function confirmSpeaker() {
@@ -222,7 +223,7 @@ $("start").onclick = async () => {
         if (role !== "user") { if (phase === "answer" || phase === "done") log("", "발표자", message); return; }
         if (phase === "narrate" || phase === "listen") {
           const s = secs[sec], audible = s.sents.slice(Math.max(0, cur - 1), cur + 2).join(" ");
-          if (isEcho(message, audible)) { log("sys", "", `발표 음성 되울림 무시: ${message}`); if (phase === "listen") play(); return; }
+          if (isEcho(message, audible)) { log("sys", "", `발표 음성 되울림 무시: ${message}`); if (phase === "listen") play(true); return; }
           confirmSpeaker();
         }
         log("user", "청중", message);
