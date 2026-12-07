@@ -1,23 +1,34 @@
 // node --test app/resume.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { splitSentences, spokenCount, isReadingOf } from "./resume.js";
+import { readFileSync } from "node:fs";
+import { splitSentences, sentenceStarts, sentenceAt, isEcho } from "./resume.js";
 
-const sents = splitSentences("ReAct의 핵심은 간단합니다. 모델이 Thought, Action을 번갈아 생성합니다! 정말일까요? 끝입니다.");
+const text = "ReAct의 핵심은 간단합니다. 모델이 Thought, Action을 번갈아 생성합니다! 정말일까요? 끝입니다.";
+const sents = splitSentences(text);
 
 test("splits on sentence ends", () => assert.equal(sents.length, 4));
 
-test("counts fully spoken sentences, ignoring spacing and punctuation", () => {
-  assert.equal(spokenCount(sents, ""), 0);
-  assert.equal(spokenCount(sents, "ReAct의 핵심은 간단합니다 모델이 Thought, Action을 번갈"), 1);
-  assert.equal(spokenCount(sents, sents.join(" ")), 4);
+test("sentence start times come from the first character of each sentence", () => {
+  const starts = [...text].map((_, i) => i / 10);
+  const s = sentenceStarts(text, sents, starts);
+  assert.deepEqual(s.map((x) => Math.round(x * 10)), sents.map((x) => text.indexOf(x)));
+  assert.equal(sentenceAt(s, 0), 0);
+  assert.equal(sentenceAt(s, s[2] + 0.01), 2);
+  assert.equal(sentenceAt(s, 999), 3);
 });
 
-test("a reworded sentence counts as unsaid", () => {
-  assert.equal(spokenCount(sents, "ReAct의 핵심은 단순합니다. 모델이 Thought, Action을 번갈아 생성합니다!"), 0);
+test("real narration timings cover every sentence in order", () => {
+  for (const n of [1, 2, 3]) {
+    const a = JSON.parse(readFileSync(new URL(`./audio/s${n}.json`, import.meta.url)));
+    const s = sentenceStarts(a.text, splitSentences(a.text), a.starts);
+    assert.ok(s.every((x, i) => i === 0 || x > s[i - 1]), `section ${n} starts not increasing`);
+  }
 });
 
-test("tells a script reading from an answer", () => {
-  assert.ok(isReadingOf("ReAct의 핵심은 간단합니다. 모델이", sents[0]));
-  assert.ok(!isReadingOf("CoT는 추론만 하고 ReAct는 행동도 합니다.", sents[0]));
+test("echo of the audible sentence is recognised, a question is not", () => {
+  const audible = "ReAct의 핵심은 간단합니다. 모델이 한 번에 답을 내지 않고, Thought, Action, Observation을 번갈아 생성합니다.";
+  assert.ok(isEcho("모델이 한번에 답을 내지 않고 thought action observation을 번갈아", audible));
+  assert.ok(!isEcho("잠깐만요, ReAct랑 Chain-of-Thought 차이가 정확히 뭐예요?", audible));
+  assert.ok(!isEcho("네", audible)); // too short to judge
 });

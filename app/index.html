@@ -8,7 +8,7 @@
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#f4f4f2,#121314);--paper:light-dark(#fff,#1b1c1e);--ink:light-dark(#18191b,#e9e9ea);--mute:light-dark(#6b6e73,#9a9da2);--line:light-dark(#e2e2df,#2a2c2f);--acc:#ff4f00;--done:light-dark(#9a9da2,#6b6e73)}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.75 Pretendard,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;height:100vh;display:grid;grid-template-columns:minmax(0,1fr) 340px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.75 Pretendard,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;height:100vh;display:grid;grid-template-columns:minmax(0,1fr) 360px}
 main{overflow-y:auto;padding:48px max(5vw,20px) 50vh;scroll-behavior:smooth}
 h1{font-size:40px;line-height:1.1;margin:0 0 6px;text-wrap:balance}
 .sub{color:var(--mute);margin:0 0 40px}
@@ -30,11 +30,18 @@ button.go{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:7
 button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 button:disabled{opacity:.45;cursor:default}
 .hint{font-size:13px;color:var(--mute);margin:0}
+#mats{border-bottom:1px solid var(--line);padding:12px 20px;max-height:40vh;overflow-y:auto;display:grid;gap:10px}
+#mats:empty{display:none}
+#mats h3{font-size:13px;color:var(--mute);margin:0;font-weight:500}
+.card{border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px;line-height:1.5}
+.card.new{border-color:var(--acc)}
+.card a{color:var(--ink);font-weight:700;text-decoration-color:var(--acc)}
+.card p{margin:4px 0 0;color:var(--mute)}
 #log{flex:1;overflow-y:auto;padding:16px 20px;font-size:14px;line-height:1.5;margin:0;list-style:none}
 #log li{margin-bottom:10px}
 #log b{font-size:12px;color:var(--mute);display:block}
 #log .user b{color:#00a05a}#log .sys{color:var(--mute);font-size:13px}
-@media(max-width:800px){body{grid-template-columns:1fr;grid-template-rows:1fr 42vh;height:100dvh}aside{height:auto;border-left:0;border-top:1px solid var(--line)}main{padding-bottom:30vh}}
+@media(max-width:800px){body{grid-template-columns:1fr;grid-template-rows:1fr 45vh;height:100dvh}aside{height:auto;border-left:0;border-top:1px solid var(--line)}main{padding-bottom:30vh}}
 @media(prefers-reduced-motion:reduce){main{scroll-behavior:auto}}
 </style>
 </head>
@@ -42,7 +49,7 @@ button:disabled{opacity:.45;cursor:default}
 <main id="doc">
   <h1>ReAct: Synergizing Reasoning and Acting in Language Models</h1>
   <p class="sub">Yao et al., ICLR 2023 · 발표 요약본</p>
-  <div id="secs"><p class="sub">대본을 불러오는 중…</p></div>
+  <div id="secs"><p class="sub">대본과 음성을 불러오는 중…</p></div>
 </main>
 <aside>
   <div class="ctl">
@@ -52,27 +59,34 @@ button:disabled{opacity:.45;cursor:default}
       <button id="hold" disabled>멈춤</button>
       <button id="stop" disabled>종료</button>
     </div>
-    <p class="hint">발표 중 아무 때나 말을 걸면 멈추고 답합니다. 답변 뒤 3초 동안 조용하면 끊긴 문장부터 이어 갑니다. 스페이스: 멈춤/계속</p>
+    <p class="hint">발표 중 말을 걸면 멈추고 답합니다. 답변 뒤 3초 조용하면 끊긴 문장부터 이어 갑니다. 스페이스: 멈춤/계속</p>
   </div>
+  <div id="mats" aria-live="polite"></div>
   <ol id="log" aria-live="polite"></ol>
 </aside>
 <script type="module">
 import { Conversation } from "https://cdn.jsdelivr.net/npm/@elevenlabs/client@1.39.1/+esm";
-import { splitSentences, spokenCount, isReadingOf } from "./resume.js";
+import { splitSentences, sentenceStarts, sentenceAt, isEcho } from "./resume.js";
 
 const AGENT = new URLSearchParams(location.search).get("agent") || "agent_1701m9860en3e8daygyj4sfnwc0c";
+const VOICE_ON = 0.6, VOICE_RUN = 3, CONFIRM_MS = 4000, QUIET_MS = 3000; // shortcut: untuned, settle by room test
 const $ = (id) => document.getElementById(id);
 const esc = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-const md = await (await fetch("../spike/scripts.md")).text();
-const secs = md.split(/^## /m).slice(1).map((b) => {
-  const [title, ...rest] = b.split("\n");
-  return { title: title.trim(), sents: splitSentences(rest.join(" ").trim()) };
-});
+const titles = (await (await fetch("../spike/scripts.md")).text()).match(/^## .+$/gm).map((h) => h.slice(3).trim());
+const secs = await Promise.all(titles.map(async (title, i) => {
+  const a = await (await fetch(`audio/s${i + 1}.json`)).json();
+  const sents = splitSentences(a.text);
+  return { title, sents, starts: sentenceStarts(a.text, sents, a.starts), src: `audio/s${i + 1}.mp3` };
+}));
 $("secs").innerHTML = secs.map((s, i) =>
   `<section id="sec-${i}"><h2>${esc(s.title)}</h2><p>${s.sents.map((t, j) => `<span class="s" id="s-${i}-${j}">${esc(t)}</span>`).join(" ")}</p></section>`).join("");
 
-let conv = null, sec = 0, from = 0, chunkFrom = 0, phase = "idle", hold = false, lastVoice = 0, timer = 0;
+// phase: idle → narrate ⇄ listen (paused, unconfirmed) → answer (agent audible) → narrate … → done
+let conv = null, sec = 0, cur = 0, phase = "idle", voiceRun = 0, lastVoice = 0, lastAgent = 0, agentSpeaking = false, searching = 0;
+let keepAlive = 0, confirmTimer = 0;
+const narr = new Audio();
+narr.preload = "auto";
 
 function log(cls, who, text) {
   const li = document.createElement("li");
@@ -82,83 +96,158 @@ function log(cls, who, text) {
   $("log").append(li);
   li.scrollIntoView({ block: "end" });
 }
-function setState(text, detail = "") { $("state").textContent = text; $("detail").textContent = detail; }
+const setState = (text, detail = "") => { $("state").textContent = text; $("detail").textContent = detail; };
 
 function mark() {
   document.querySelectorAll("section").forEach((el, i) => el.classList.toggle("on", i === sec));
   secs.forEach((s, i) => s.sents.forEach((_, j) => {
-    const el = $(`s-${i}-${j}`);
-    el.className = "s" + (i < sec || (i === sec && j < from) ? " done" : i === sec && j >= chunkFrom ? " cur" : "");
-    if (i === sec && j === from && phase === "qa") el.classList.add("next");
+    $(`s-${i}-${j}`).className = "s" + (i < sec || (i === sec && j < cur) ? " done" : i === sec && j === cur ? (phase === "narrate" ? " cur" : " next") : "");
   }));
 }
 
-function present() {
-  if (sec >= secs.length) { phase = "done"; mark(); setState("발표 완료", "청중 질문에 계속 답합니다."); log("sys", "", "발표 완료"); return; }
-  phase = "present"; chunkFrom = from;
-  mark();
-  $(`s-${sec}-${from}`).scrollIntoView({ block: "center" });
-  setState(`섹션 ${sec + 1} 발표 중`, secs[sec].title);
-  conv.sendUserMessage(`[발표 대본] 섹션 ${sec + 1}\n${secs[sec].sents.slice(from).join(" ")}`);
+const quietAgent = (on) => conv?.setVolume({ volume: on ? 0 : 1 });
+
+async function play() {
+  if (sec >= secs.length) return finish();
+  const s = secs[sec];
+  if (!narr.src.endsWith(s.src)) { narr.src = s.src; await new Promise((r) => narr.addEventListener("loadedmetadata", r, { once: true })); }
+  narr.currentTime = s.starts[cur];
+  phase = "narrate"; voiceRun = 0;
+  quietAgent(true);
+  clearInterval(keepAlive);
+  keepAlive = setInterval(() => conv?.sendUserActivity(), 1500); // holds the agent's own turn-taking while narration plays
+  mark(); where();
+  setState(`섹션 ${sec + 1} 발표 중`, s.title);
+  await narr.play();
 }
 
-// Next step once the agent goes quiet: after a reading, the next section; after an answer, the cut section.
-function schedule() {
-  clearTimeout(timer);
-  if (hold || phase === "idle" || phase === "done") return;
-  timer = setTimeout(() => {
-    if (Date.now() - lastVoice < 1500) return schedule(); // someone is still talking
-    if (phase === "present") { sec++; from = 0; }
-    present();
-  }, phase === "present" ? 400 : 3000);
+function where() {
+  const s = secs[sec];
+  $(`s-${sec}-${cur}`).scrollIntoView({ block: "center" });
+  conv?.sendContextualUpdate(`[발표 위치] 섹션 ${sec + 1} "${s.title}" — 지금 문장: ${s.sents[cur]}`);
 }
 
-function toggleHold() {
-  if (!conv) return;
-  hold = !hold;
-  $("hold").textContent = hold ? "계속" : "멈춤";
-  if (hold) { clearTimeout(timer); setState("일시 정지", "계속을 누르면 이어 갑니다."); } else schedule();
+function haltNarration() { narr.pause(); clearInterval(keepAlive); }
+
+function pauseForVoice() {
+  haltNarration();
+  phase = "listen"; mark();
+  setState("청중 발언?", "말씀을 확인하는 중입니다.");
+  clearTimeout(confirmTimer);
+  confirmTimer = setTimeout(() => { if (phase === "listen") { log("sys", "", "발언이 확인되지 않아 이어 갑니다"); play(); } }, CONFIRM_MS);
+}
+
+function confirmSpeaker() {
+  if (phase === "narrate") haltNarration();
+  clearTimeout(confirmTimer);
+  phase = "answer"; mark();
+  quietAgent(false);
+  setState("질의응답", "답변 뒤 끊긴 문장부터 이어 갑니다.");
+}
+
+function finish() {
+  haltNarration();
+  phase = "done"; cur = 0; sec = secs.length; mark();
+  quietAgent(false);
+  setState("발표 완료", "청중 질문에 계속 답합니다.");
+  log("sys", "", "발표 완료");
+}
+
+narr.ontimeupdate = () => {
+  if (phase !== "narrate") return;
+  const i = sentenceAt(secs[sec].starts, narr.currentTime);
+  if (i !== cur) { cur = i; mark(); where(); }
+};
+narr.onended = () => { if (phase !== "narrate") return; clearInterval(keepAlive); sec++; cur = 0; play(); };
+
+// Resume once the answer is over: agent silent, no search pending, room quiet.
+setInterval(() => {
+  const now = Date.now();
+  if (phase === "answer" && !agentSpeaking && !searching && now - lastVoice > QUIET_MS && now - lastAgent > QUIET_MS) {
+    log("sys", "", `섹션 ${sec + 1}의 끊긴 문장부터 이어 갑니다`);
+    play();
+  }
+}, 250);
+
+// shortcut: canned ReAct materials after a fixed delay, to test the waiting search flow remotely; stage 2 swaps in the local Claude Code relay
+const CANNED = [
+  { title: "GitHub · ysymyth/ReAct", url: "https://github.com/ysymyth/ReAct", keys: ["코드", "code", "github", "깃허브", "구현", "저장소"],
+    excerpt: "논문 저자의 공식 저장소. HotpotQA, FEVER, ALFWorld, WebShop 실험을 재현하는 프롬프트와 노트북이 들어 있다." },
+  { title: "Google Research 블로그 · ReAct", url: "https://research.google/blog/react-synergizing-reasoning-and-acting-in-language-models/", keys: ["블로그", "blog", "구글", "google", "palm"],
+    excerpt: "Google Research의 소개 글. 추론(Thought)과 행동(Action)을 번갈아 생성하는 프롬프팅과 PaLM-540B 실험 결과를 설명한다." },
+  { title: "ReAct 프로젝트 페이지", url: "https://react-lm.github.io/", keys: ["프로젝트", "project", "사이트", "예시", "데모"],
+    excerpt: "논문 프로젝트 페이지. 논문과 코드 링크, 과제별 실행 예시를 보여 준다." },
+  { title: "Lilian Weng · LLM Powered Autonomous Agents", url: "https://lilianweng.github.io/posts/2023-06-23-agent/", keys: ["에이전트", "agent", "후속", "계획", "planning", "동향"],
+    excerpt: "LLM 에이전트의 계획, 기억, 도구 사용을 정리한 글로, ReAct를 추론과 행동을 결합한 대표적 기법으로 소개한다." },
+];
+async function runSearch(q) {
+  await new Promise((r) => setTimeout(r, 2500));
+  const ql = q.toLowerCase(), hits = CANNED.filter((m) => m.keys.some((k) => ql.includes(k)));
+  return hits.length ? hits : CANNED.slice(0, 2);
+}
+
+function showMaterials(q, items) {
+  $("mats").innerHTML = `<h3>${esc(items ? `자료: ${q}` : `검색 중: ${q}`)} · 시험용 고정 자료</h3>` + (items || []).map((m) =>
+    `<div class="card new"><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.title)}</a><p>${esc(m.excerpt)}</p></div>`).join("");
 }
 
 $("start").onclick = async () => {
   $("start").disabled = true;
   setState("연결 중…");
   try {
-    await navigator.mediaDevices.getUserMedia({ audio: true });
+    await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     conv = await Conversation.startSession({
       agentId: AGENT,
-      onConnect: () => log("sys", "", "연결됨"), // fires before startSession resolves, so conv is still null here
-      onDisconnect: () => { phase = "idle"; clearTimeout(timer); setState("종료됨"); $("hold").disabled = $("stop").disabled = true; $("start").disabled = false; conv = null; },
-      onError: (m) => log("sys", "", `오류: ${m}`),
-      onModeChange: ({ mode }) => { $("dot").className = `dot ${mode}`; if (mode === "listening") schedule(); else clearTimeout(timer); },
-      onVadScore: ({ vadScore }) => { if (vadScore > 0.5) lastVoice = Date.now(); },
-      onInterruption: () => {
-        if (phase !== "present") return;
-        phase = "qa"; mark();
-        setState("청중 발언", "답변 후 끊긴 문장부터 이어 갑니다.");
-        log("sys", "", `섹션 ${sec + 1} 발표 중단`);
+      clientTools: {
+        search_materials: async ({ query }) => {
+          searching++;
+          log("sys", "", `검색: ${query}`);
+          showMaterials(query, null);
+          try {
+            const items = await runSearch(query);
+            showMaterials(query, items);
+            return items.map((m) => `${m.title} (${m.url}): ${m.excerpt}`).join("\n");
+          } finally { searching--; lastAgent = Date.now(); }
+        },
       },
-      onAgentResponseCorrection: ({ original_agent_response: orig, corrected_agent_response: said }) => {
-        if (!isReadingOf(orig, secs[sec]?.sents[chunkFrom] ?? "")) return; // an answer was cut, not the script
-        from = chunkFrom + spokenCount(secs[sec].sents.slice(chunkFrom), said);
-        if (from >= secs[sec].sents.length) { sec++; from = 0; }
-        mark();
+      onDisconnect: () => { haltNarration(); phase = "idle"; setState("종료됨"); $("hold").disabled = $("stop").disabled = true; $("start").disabled = false; conv = null; },
+      onError: (m) => log("sys", "", `오류: ${m}`),
+      onModeChange: ({ mode }) => { $("dot").className = `dot ${mode}`; agentSpeaking = mode === "speaking"; lastAgent = Date.now(); },
+      onVadScore: ({ vadScore }) => {
+        if (vadScore < VOICE_ON) { voiceRun = 0; return; }
+        lastVoice = Date.now();
+        if (phase === "narrate" && ++voiceRun >= VOICE_RUN) pauseForVoice();
       },
       onMessage: ({ role, message }) => {
-        if (message.startsWith("[발표 대본]")) return;
-        if (role === "user") log("user", "청중", message);
-        else if (phase !== "present") log("", "발표자", message);
+        if (role !== "user") { if (phase === "answer" || phase === "done") log("", "발표자", message); return; }
+        if (phase === "narrate" || phase === "listen") {
+          const s = secs[sec], audible = s.sents.slice(Math.max(0, cur - 1), cur + 2).join(" ");
+          if (isEcho(message, audible)) { log("sys", "", `발표 음성 되울림 무시: ${message}`); if (phase === "listen") play(); return; }
+          confirmSpeaker();
+        }
+        log("user", "청중", message);
       },
     });
+    quietAgent(true);
     $("hold").disabled = $("stop").disabled = false;
-    present();
+    log("sys", "", "연결됨");
+    await play();
   } catch (e) {
     setState("시작 실패", String(e.message || e));
     $("start").disabled = false;
   }
 };
+
+function toggleHold() {
+  if (!conv || phase === "done") return;
+  if (phase === "hold") { $("hold").textContent = "멈춤"; play(); return; }
+  haltNarration(); clearTimeout(confirmTimer);
+  phase = "hold"; mark();
+  $("hold").textContent = "계속";
+  setState("일시 정지", "계속을 누르면 이어 갑니다.");
+}
 $("hold").onclick = toggleHold;
-$("stop").onclick = () => conv?.endSession();
+$("stop").onclick = () => { haltNarration(); conv?.endSession(); };
 addEventListener("keydown", (e) => { if (e.code === "Space" && e.target === document.body) { e.preventDefault(); toggleHold(); } });
 </script>
 </body>
