@@ -127,7 +127,7 @@ $("start").onclick = async () => {
     await navigator.mediaDevices.getUserMedia({ audio: true });
     conv = await Conversation.startSession({
       agentId: AGENT,
-      onConnect: () => { log("sys", "", "연결됨"); $("hold").disabled = $("stop").disabled = false; present(); },
+      onConnect: () => log("sys", "", "연결됨"), // fires before startSession resolves, so conv is still null here
       onDisconnect: () => { phase = "idle"; clearTimeout(timer); setState("종료됨"); $("hold").disabled = $("stop").disabled = true; $("start").disabled = false; conv = null; },
       onError: (m) => log("sys", "", `오류: ${m}`),
       onModeChange: ({ mode }) => { $("dot").className = `dot ${mode}`; if (mode === "listening") schedule(); else clearTimeout(timer); },
@@ -150,6 +150,8 @@ $("start").onclick = async () => {
         else if (phase !== "present") log("", "발표자", message);
       },
     });
+    $("hold").disabled = $("stop").disabled = false;
+    present();
   } catch (e) {
     setState("시작 실패", String(e.message || e));
     $("start").disabled = false;
